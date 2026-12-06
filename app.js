@@ -32,6 +32,7 @@ const state = {
   kinds: { rows: [], missing: false, counts: {} },   // 선생님이 만든 시험 종류
   makeup: { rows: [], quotas: [], absences: [], missing: false, tab: "need", calMonth: null, calSel: null },   // 결석·보강
   makeupNeed: 0,
+  recsWeek: null,                          // 수업 추천 화면에서 보는 주의 월요일 (null = 이번 주)
   recsUi: { mode: "student", sid: null },   // 수업 추천 화면: 학생별/날짜별
   ld: { date: null, order: [], cards: {}, times: {}, scheduled: 0, extras: [], filter: "all", data: null, draft: null, draftPending: false, draftAt: null, draftMissing: false, draftErr: false, saving: false, timer: null },   // 수업기록 (날짜별 입력)
   wa: { month: null, sid: null, rows: [], missing: false },   // 라이팅 분석 (월별)
@@ -3274,7 +3275,7 @@ async function loadAllRecs() {
 }
 
 const RECS_MODE_KEY = "rachel_recs_mode";
-function recsByStudentHtml(recs) {
+function recsByStudentHtml(recs, thisWk = true) {
   const act = state.students.filter((x) => x.active);
   const rows = act.map((st) => {
     const mine = recs.filter((r) => r.student_id === st.id);
@@ -3283,7 +3284,7 @@ function recsByStudentHtml(recs) {
     const first = [...open].sort((a, b) => (a.target_date || "9999").localeCompare(b.target_date || "9999"))[0];
     return { st, mine, open, pend, first };
   }).filter((x) => x.mine.length);
-  if (!rows.length) return `<div class="card empty">이번 주에 확인할 새 추천이 없습니다. 다른 주의 추천은 학생 화면의 수업 추천 탭에서 기간을 바꿔 볼 수 있습니다.</div>`;
+  if (!rows.length) return `<div class="card empty">${thisWk ? "이번 주" : "이 주"}에 확인할 추천이 없습니다. 위의 ◀ ▶ 로 다른 주를 볼 수 있어요.</div>`;
   rows.sort((a, b) => (a.open.length ? 0 : 1) - (b.open.length ? 0 : 1) || ((a.first && a.first.target_date) || "").localeCompare((b.first && b.first.target_date) || "") || a.st.name.localeCompare(b.st.name, "ko"));
   const ui = state.recsUi;
   if (!rows.some((x) => x.st.id === ui.sid)) ui.sid = (rows.find((x) => x.pend.length) || rows[0]).st.id;
@@ -3360,12 +3361,38 @@ function recsByStudentHtml(recs) {
     <p class="muted" style="font-size:.85rem;margin-top:.8rem">"반영"을 누르면 수업 기록 창이 추천 교재·단원으로 채워져요. 그대로 저장하면 "채택", 고쳐서 저장하면 "수정"으로 기록돼요. 진도표는 수업 기록을 저장할 때만 바뀝니다.</p>`;
 }
 
+const MON = (s) => addDays(s, -((parseD(s).getDay() + 6) % 7));
+function rcWeekBarHtml(wk) {
+  const thisMon = MON(todayStr());
+  const n = Math.round((parseD(wk.start) - parseD(thisMon)) / 6048e5);
+  const rel = n === 0 ? "이번 주" : n === -1 ? "지난 주" : n === 1 ? "다음 주" : n < 0 ? `${-n}주 전` : `${n}주 후`;
+  return `<div class="rc-wk" role="group" aria-label="주간 이동"><button type="button" class="btn rc-wk-a" data-rcwk="-1" aria-label="지난 주">◀</button>
+    <div class="rc-wk-l" aria-live="polite"><b>${shortDate(wk.start)} ~ ${shortDate(wk.end)}</b><span>${wk.start.slice(0, 4)}년 · <i class="rc-wk-c ${n < 0 ? "past" : ""}">${rel}</i></span></div>
+    <button type="button" class="btn rc-wk-a" data-rcwk="1" aria-label="다음 주">▶</button>
+    <button type="button" class="btn" data-rcwk="0" ${n === 0 ? "disabled" : ""}>이번 주로</button>
+    <label class="rc-wk-d">날짜로 이동 <input type="date" id="rc-wk-jump" value="${esc(wk.start)}" aria-label="이동할 날짜"></label></div>`;
+}
+function rcDoneHtml(done, name) {
+  if (!done.length) return "";
+  const grade = (id) => (state.students.find((x) => x.id === id) || {}).grade || "";
+  let last = null, body = "";
+  done.forEach((r) => {
+    const d = recDate(r);
+    if (d !== last) { last = d; const g = done.filter((x) => recDate(x) === d); body += `<tr class="rcd-head"><td colspan="3"><strong>${shortDate(d)}</strong> <span class="muted">${new Set(g.map((x) => x.student_id)).size}명 · 추천 ${g.length}건</span></td></tr>`; }
+    const b = state.textbooks.find((x) => x.id === r.textbook_id);
+    body += `<tr><td class="d-st"><strong>${esc(name(r.student_id))}</strong> <small class="muted">${esc(grade(r.student_id))}</small></td><td class="d-bk">${esc(b ? b.title + rangeText(b, r) : r.from_unit + "–" + r.to_unit + "단원")}</td><td class="d-act" style="white-space:nowrap"><span class="badge ${r.status === "거절" ? "bad" : ""}">${esc(r.status)}</span></td></tr>`;
+  });
+  return `<div class="rc-div"><b>채택·거절한 추천</b><span class="n">${done.length}건</span></div><div class="card table-wrap"><table class="rc-dt"><tbody>${body}</tbody></table></div>`;
+}
 function renderAllRecs() {
-  const wk = periodRange("thisWeek");
+  const wkStart = MON(state.recsWeek || todayStr());
+  const wk = { start: wkStart, end: addDays(wkStart, 6) };
+  const thisWk = !state.recsWeek || wkStart === MON(todayStr());
   const activeIds = new Set(state.students.filter((s) => s.active).map((s) => s.id)); // 퇴원/휴원 학생은 제외
   const recs = state.allRecs.filter((r) => activeIds.has(r.student_id) && tfOk(r.student_id) && recDate(r) >= wk.start && recDate(r) <= wk.end);
   const name = (id) => (state.students.find((s) => s.id === id) || {}).name || "(삭제된 학생)";
   const pending = recs.filter((r) => r.status === "제안");
+  const doneRecs = recs.filter((r) => r.status !== "제안").sort((a, b) => String(recDate(a)).localeCompare(String(recDate(b))) || name(a.student_id).localeCompare(name(b.student_id), "ko"));
   const row = (r) => {
     const b = state.textbooks.find((x) => x.id === r.textbook_id);
     const pr = b ? state.progress.find((x) => x.student_id === r.student_id && x.textbook_id === b.id) : null;
@@ -3429,19 +3456,30 @@ function renderAllRecs() {
   const hasOpen = ui.hasOpen !== false;
   try { const m = localStorage.getItem(RECS_MODE_KEY); if (m === "date" || m === "student") ui.mode = m; } catch { /* 저장 실패는 무시 */ }
   const seg = `<div class="rc-seg" role="group" aria-label="보기 방식"><button type="button" data-rcmode="student" class="${ui.mode === "student" ? "on" : ""}" aria-pressed="${ui.mode === "student"}">학생별</button><button type="button" data-rcmode="date" class="${ui.mode === "date" ? "on" : ""}" aria-pressed="${ui.mode === "date"}">날짜별</button></div>`;
-  const head = `<div class="page-head"><h2>수업 추천</h2><span class="muted">이번 주 ${shortDate(wk.start)} ~ ${shortDate(wk.end)} · 학생별 다음 수업 진도 추천</span><span class="spacer"></span>${ui.mode === "date" ? `<button type="button" class="btn" id="rc-print-date">인쇄 미리보기</button>` : ""}${seg}</div>`;
+  const head = `<div class="page-head"><h2>수업 추천</h2><span class="muted">학생별 다음 수업 진도 추천</span><span class="spacer"></span>${ui.mode === "date" ? `<button type="button" class="btn" id="rc-print-date">인쇄 미리보기</button>` : ""}${seg}</div>`;
   if (ui.mode === "student") {
-    $("#main").innerHTML = head + tfBarHtml() + recsByStudentHtml(recs);
+    $("#main").innerHTML = head + rcWeekBarHtml(wk) + tfBarHtml() + recsByStudentHtml(recs, thisWk);
   } else {
     $("#main").innerHTML = `
-    ${head}${tfBarHtml()}
+    ${head}${rcWeekBarHtml(wk)}${tfBarHtml()}
+    ${recs.length ? `<div class="rc-sum"><span>이 주 추천 <b>${recs.length}건</b></span><span>처리할 추천 <b>${noLesson.length}건</b></span><span>채택·거절 <b>${doneRecs.length}건</b></span></div>` : ""}
     ${pending.length ? `
       <div class="rc-div"><b>수업 기록 없음</b><span class="n">${noLesson.length}건</span></div>
       ${noLesson.length ? table(noLesson, sortKey) : `<div class="card empty">수업 기록이 없는 추천이 없습니다.</div>`}
       ${hasLesson.length ? `<div class="rc-div has"><b>수업 기록 있음</b><span class="n">${hasLesson.length}건</span><button type="button" class="btn small" id="rc-has-fold" style="margin-left:auto">${hasOpen ? "접기" : "펼치기"}</button></div>${hasOpen ? table(hasLesson, sortKey) : ""}` : ""}`
-      : `<div class="card empty">이번 주에 확인할 새 추천이 없습니다. 다른 주의 추천은 학생 화면의 수업 추천 탭에서 기간을 바꿔 볼 수 있습니다.</div>`}
+      : `<div class="card empty">${thisWk ? "이번 주" : `${shortDate(wk.start)} ~ ${shortDate(wk.end)}`}에 처리할 추천이 없습니다.</div>`}
+    ${rcDoneHtml(doneRecs, name)}
     <p class="muted" style="font-size:.85rem;margin-top:.8rem">"반영"을 누르면 그 학생의 수업 기록 창이 추천 교재·단원으로 채워집니다. 그대로 저장하면 "채택", 고쳐서 저장하면 "수정"으로 기록돼요. 진도표는 수업 기록을 저장할 때만 바뀝니다.</p>`;
   }
+  $("#main").querySelectorAll("[data-rcwk]").forEach((b) => {
+    b.onclick = () => {
+      const v = Number(b.dataset.rcwk);
+      state.recsWeek = v === 0 ? null : addDays(wkStart, v * 7);
+      renderAllRecs();
+    };
+  });
+  const wj = $("#rc-wk-jump");
+  if (wj) wj.onchange = () => { if (wj.value) { state.recsWeek = MON(wj.value); renderAllRecs(); } };
   $("#main").querySelectorAll("[data-rcmode]").forEach((b) => {
     b.onclick = () => {
       ui.mode = b.dataset.rcmode;
@@ -6009,6 +6047,7 @@ function bindEvents() {
   $("#nav-recs").onclick = async () => {
     state.view = "recs";
     state.studentId = null;
+    state.recsWeek = null; // 메뉴를 다시 열면 이번 주부터
     try {
       await loadAllRecs();
     } catch (e) {
