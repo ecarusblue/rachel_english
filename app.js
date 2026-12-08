@@ -3213,8 +3213,14 @@ const printRc = (html) => {
   document.body.classList.add("print-rc");
   try { window.print(); } finally { document.body.classList.remove("print-rc"); }
 };
+// 수업 추천 화면에서 지금 보고 있는 주 (◀ ▶ 로 고른 주)
+function rcSelWeek() {
+  const start = MON(state.recsWeek || todayStr());
+  const n = Math.round((parseD(start) - parseD(MON(todayStr()))) / 6048e5);
+  return { start, end: addDays(start, 6), n, range: n === 0 ? "thisWeek" : n === -1 ? "lastWeek" : n === 1 ? "nextWeek" : "custom" };
+}
 function thisWeekRecs() {
-  const wk = periodRange("thisWeek");
+  const wk = rcSelWeek();
   const activeIds = new Set(state.students.filter((s) => s.active).map((s) => s.id));
   return state.allRecs.filter((r) => activeIds.has(r.student_id) && tfOk(r.student_id) && recDate(r) >= wk.start && recDate(r) <= wk.end);
 }
@@ -3248,7 +3254,7 @@ function dateRecsPrintHtml(date, recs) {
 function openRecDatePreview(returnTo, date) {
   const recs = thisWeekRecs();
   const dates = [...new Set(recs.filter((r) => printableOn([r], recDate(r)).length).map(recDate))].sort();
-  if (!dates.length) { toast("이번 주에 인쇄할 추천이 없습니다"); return; }
+  if (!dates.length) { toast(`${rcSelWeek().n === 0 ? "이번 주" : "이 주"}에 인쇄할 추천이 없습니다`); return; }
   if (!date || !dates.includes(date)) date = dates.find((d) => d >= todayStr()) || dates[0];
   const html = dateRecsPrintHtml(date, recs);
   openEvalPreview(html, () => printRc(html), returnTo, "수업 추천 미리보기", {
@@ -3256,16 +3262,17 @@ function openRecDatePreview(returnTo, date) {
     orient: { label: "날짜 고르기", value: date, options: dates.map((d) => [d, `${Number(d.slice(8))}일 ${DAY_NAME[parseD(d).getDay()]}`]), onChange: (v) => openRecDatePreview(returnTo, v) },
   });
 }
-function openRecStudentPreview(returnTo, sid, period = "thisWeek") {
+function openRecStudentPreview(returnTo, sid, period = "sel") {
   const st = state.students.find((x) => x.id === sid);
   if (!st) return;
-  const f = { range: period };
+  const sw = rcSelWeek();
+  const f = period === "sel" ? { range: sw.range, start: sw.start, end: sw.end } : { range: period };
   const rg = filterRange(f);
   const recs = state.allRecs.filter((r) => r.student_id === st.id && recDate(r) >= rg.start && recDate(r) <= rg.end);
   const html = planPrintHtml(st, recs, f);
   openEvalPreview(html, () => printRc(html), returnTo, `수업 안내 미리보기 · ${st.name}`, {
     onRender: paginatePlanPreview,
-    orient: { label: "기간 고르기", value: period, options: [["thisWeek", "이번 주"], ["nextWeek", "다음 주"], ["thisMonth", "이번 달"]], onChange: (v) => openRecStudentPreview(returnTo, sid, v) },
+    orient: { label: "기간 고르기", value: period, options: [["sel", sw.n === 0 ? "이번 주" : `선택한 주 (${shortDate(sw.start)} ~ ${shortDate(sw.end)})`], ...(sw.n === 1 ? [] : [["nextWeek", "다음 주"]]), ["thisMonth", "이번 달"]], onChange: (v) => openRecStudentPreview(returnTo, sid, v) },
   });
 }
 
