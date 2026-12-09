@@ -1131,17 +1131,20 @@ function schedOrient() {
 }
 function openSchedPreview(returnTo, orient = schedOrient(), sid = null) {
   try { localStorage.setItem(SCH_ORIENT_KEY, orient); } catch { /* 저장 실패는 무시 */ }
+  let fitZ = 1;   // 미리보기에서 구한 축소 비율(한 장에 맞춤) — 인쇄에도 그대로 적용
   openEvalPreview(schedulePrintHtml(orient, 1, sid), () => {
     const area = $("#sched-print-area");
-    area.innerHTML = schedulePrintHtml(orient, 1, sid);
+    area.innerHTML = schedulePrintHtml(orient, fitZ, sid);
     area.classList.toggle("land", orient === "l");
     document.body.classList.add("print-sched");
     try { window.print(); } finally { document.body.classList.remove("print-sched"); area.classList.remove("land"); }
   }, returnTo, "시간표 미리보기", {
     land: orient === "l",
-    onRender: orient === "l" ? paginateSchedLand : paginateSchedPortrait,
+    onRender: (sheet) => { fitZ = fitSchedOnePage(sheet, orient === "l"); return 1; },
     orient: { value: orient, options: [["p", "세로"], ["l", "가로"]], onChange: (v) => openSchedPreview(returnTo, v, sid) },
   });
+  const note = $("#ev-ov-note");
+  if (note && fitZ < 0.6) note.textContent += ` · 내용이 많아 ${Math.round(fitZ * 100)}%로 줄였어요${orient === "l" ? "" : ". 가로로 보면 더 크게 나와요"}`;
 }
 function bindSchedule() {
   const nb = $("#sch-new");
@@ -2892,6 +2895,23 @@ function paginatePreview(sheet, cfg) {
   return pagesEls.length;
 }
 const paginatePlanPreview = (sheet) => paginatePreview(sheet, { page: ".pl-page", body: ".pl-bd", items: ":scope > .pl-card, :scope > .pl-memo", cont: "pl-page pl-cont" });
+// 시간표는 항상 A4 한 장: 내용이 넘치면 본문을 조금씩 줄여서 한 장에 맞춥니다.
+function fitSchedOnePage(sheet, land) {
+  const page = sheet.querySelector(".rp-page");
+  const bd = page && page.querySelector(".tp-bd, .tl-bd");
+  if (!bd) return 1;
+  const pageH = ((land ? 210 : 297) / 25.4) * 96;
+  const foot = page.querySelector(".rp-foot");
+  const rows = () => [...page.querySelectorAll(".tp-day, .tl-table tbody tr")];
+  // 쪽이 늘어났거나(세로), 마지막 줄이 푸터를 침범하면(가로) 넘친 것
+  const over = () => {
+    const last = rows().pop();
+    return page.offsetHeight > pageH + 1 || (last && foot && last.getBoundingClientRect().bottom + 6 > foot.getBoundingClientRect().top);
+  };
+  let z = 1;
+  while (z > 0.25 && over()) { z = Math.round((z - 0.02) * 100) / 100; bd.style.zoom = z; }
+  return z;
+}
 const paginateSchedPortrait = (sheet) => paginatePreview(sheet, { page: ".rp-page", body: ".tp-bd", items: ":scope > .tp-day", cont: "tp-page tp-cont" });
 // 가로 시간표: 표의 줄(타임)을 쪽 단위로 나누고, 요일 머리줄은 모든 쪽에 다시 붙입니다.
 function paginateSchedLand(sheet) {
