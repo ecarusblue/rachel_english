@@ -551,9 +551,11 @@ td.name-cell, td:first-child { white-space: nowrap; }
 .tl-table td { border: 1px solid #b8c9cb; border-radius: 3mm; vertical-align: top; padding: 3.5mm; }
 .tl-table td.tl-off { background: #f2f6f6; border-style: dashed; }
 .tl-tm { font-size: 9.5pt; color: #50656a; margin-bottom: 2mm; }
-.tl-n { display: flex; flex-flow: row wrap; justify-content: center; gap: 1.6mm; }
-.tl-n .tp-name { font-size: 12pt; text-align: center; padding: 1mm 3mm; }
-.tl-n .tp-empty { text-align: center; }
+.tl-n { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.6mm; }
+/* 칸마다 항상 두 명씩: 글꼴 폭(윈도우 맑은 고딕 등)이 달라도 줄 수가 바뀌지 않게 */
+.tl-n .tp-name { font-size: 11pt; text-align: center; padding: 1mm .5mm; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.tl-n .tp-name:last-child:nth-child(odd) { grid-column: 1 / -1; justify-self: center; width: calc(50% - .8mm); }
+.tl-n .tp-empty { grid-column: 1 / -1; text-align: center; }
 .tp-land .rp-foot { margin: 0 14mm 7mm; }
 
 /* 수업 시간표: 넓은 화면은 요일을 열로 펼친 격자 */
@@ -581,6 +583,8 @@ td.name-cell, td:first-child { white-space: nowrap; }
 /* PDF 만들 때 화면 밖에서 A4 크기로 그리는 임시 영역 */
 .pdf-host { position: fixed; left: -10000px; top: 0; width: 210mm; background: #fff; z-index: -1; pointer-events: none; }
 .pdf-host .rp-page { min-height: 296mm; }
+.pdf-host.land { width: 297mm; }
+.pdf-host.land .rp-page { min-height: 209mm; }
 @media print { .pdf-host { display: none !important; } }
 
 /* 교재 구조 입력 (항목 + 하위 항목) */

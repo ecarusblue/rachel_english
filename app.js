@@ -1142,10 +1142,10 @@ function openSchedPreview(returnTo, orient = schedOrient(), sid = null) {
       const z = Math.min(fitZ, fitSchedOnePage(area, orient === "l", 1));
       if (z < 1) area.querySelector(".tp-bd, .tl-bd").style.zoom = z;
     } finally { ["display", "position", "left", "top", "visibility"].forEach(k => area.style.removeProperty(k)); }
-    document.body.classList.add("print-sched");
-    try { window.print(); } finally { document.body.classList.remove("print-sched"); area.classList.remove("land"); }
+    runPrint("print-sched", () => area.classList.remove("land"));
   }, returnTo, "시간표 미리보기", {
     land: orient === "l",
+    share: { filename: `수업시간표_${todayStr()}.pdf`, title: "수업 시간표", onePage: true },
     onRender: (sheet) => { fitZ = fitSchedOnePage(sheet, orient === "l"); return 1; },
     orient: { value: orient, options: [["p", "세로"], ["l", "가로"]], onChange: (v) => openSchedPreview(returnTo, v, sid) },
   });
@@ -2571,10 +2571,10 @@ function loadPdfLibs() {
   return pdfLibsPromise;
 }
 // 평가서(.rp-page)를 A4 세로 PDF Blob 으로 만든다. 여러 장이면 블록 경계(.rp-body 의 자식 위)에서 나눈다.
-async function buildPdfBlob(html) {
+async function buildPdfBlob(html, o = {}) {
   await loadPdfLibs();
   const host = document.createElement("div");
-  host.className = "pdf-host";
+  host.className = "pdf-host" + (o.land ? " land" : "");
   host.innerHTML = html;
   document.body.appendChild(host);
   try {
@@ -2584,6 +2584,13 @@ async function buildPdfBlob(html) {
     const W = page.offsetWidth, H = page.offsetHeight;
     const scale = Math.min(2, 3000 / W);
     const canvas = await window.html2canvas(page, { scale, backgroundColor: "#ffffff", logging: false, windowWidth: W });
+    if (o.onePage) {   // 시간표: 한 장에 통째로 맞춤
+      const pw = o.land ? 297 : 210, ph = o.land ? 210 : 297;
+      const k = Math.min(pw / W, ph / H);
+      const pdf = new window.jspdf.jsPDF({ unit: "mm", format: "a4", orientation: o.land ? "landscape" : "portrait", compress: true });
+      pdf.addImage(canvas.toDataURL("image/jpeg", 0.92), "JPEG", (pw - W * k) / 2, 0, W * k, H * k);
+      return pdf.output("blob");
+    }
     const mm = W / 210;               // 화면 px per mm
     const pageH = 297 * mm, mt = 10 * mm, mb = 8 * mm;
     const body = page.querySelector(".rp-body");
@@ -2643,6 +2650,24 @@ async function sharePdfBlob(blob, filename, title) {
   return "downloaded";
 }
 
+// 인쇄: iOS Safari 는 print() 가 바로 돌아오므로, 인쇄용 클래스는 인쇄 창이 닫힌 뒤(afterprint)에 뗍니다.
+function runPrint(cls, after) {
+  if (cls) document.body.classList.add(cls);
+  let done = false;
+  const end = () => {
+    if (done) return; done = true;
+    window.removeEventListener("afterprint", end);
+    if (cls) document.body.classList.remove(cls);
+    if (after) after();
+  };
+  window.addEventListener("afterprint", end);
+  try { window.print(); } catch { end(); return; }
+  // afterprint 를 보내지 않는 브라우저 대비: 다음 터치·클릭 때 정리
+  setTimeout(() => { if (!done) document.addEventListener("pointerdown", end, { once: true, capture: true }); }, 800);
+}
+// 아이폰 홈 화면 앱(standalone)은 print() 가 아무 반응이 없습니다.
+const printBlocked = () => navigator.standalone === true;
+
 /* 월말평가서 인쇄 미리보기 (화면에서 A4 모양 확인) */
 function openEvalPreview(html, onPrint, returnTo, label = "평가서 미리보기", opts = {}) {
   const old = document.getElementById("ev-preview-overlay");
@@ -2696,7 +2721,15 @@ function openEvalPreview(html, onPrint, returnTo, label = "평가서 미리보�
     b.onclick = () => { if (b.dataset.orient !== opts.orient.value) { window.removeEventListener("resize", onResize); document.removeEventListener("keydown", onKey, true); opts.orient.onChange(b.dataset.orient); } };
   });
   ov.querySelector("#ev-ov-close").onclick = close;
-  ov.querySelector("#ev-ov-print").onclick = onPrint;
+  ov.querySelector("#ev-ov-print").onclick = () => {
+    const sb = ov.querySelector("#ev-ov-share");
+    if (printBlocked()) {
+      if (sb && !sb.disabled) sb.click();
+      else toast(sb ? "PDF를 만드는 중이에요. 잠시 뒤 다시 눌러 주세요" : "아이폰 홈 화면 앱에서는 인쇄가 막혀 있어요. Safari에서 열어 인쇄해 주세요");
+      return;
+    }
+    onPrint();
+  };
   const shBtn = ov.querySelector("#ev-ov-share");
   if (shBtn) {
     // 공유 창은 버튼을 누른 직후에만 열 수 있어서(특히 Safari), PDF를 미리 만들어 두고 준비가 끝나면 버튼을 켠다.
@@ -2704,7 +2737,7 @@ function openEvalPreview(html, onPrint, returnTo, label = "평가서 미리보�
     const origClose = ov.querySelector("#ev-ov-close");
     origClose.addEventListener("click", () => { closed = true; });
     setTimeout(() => {
-      buildPdfBlob(html).then((b) => {
+      buildPdfBlob(html, { land: opts.land, onePage: opts.share.onePage }).then((b) => {
         if (closed) return;
         blob = b; shBtn.disabled = false; shBtn.textContent = "공유";
       }).catch((e) => {
@@ -2915,7 +2948,7 @@ function fitSchedOnePage(sheet, land, pad = 1) {
     return page.offsetHeight > pageH + 1 || (last && foot && last.getBoundingClientRect().bottom + pad > foot.getBoundingClientRect().top);
   };
   let z = 1;
-  while (z > 0.25 && over()) { z = Math.round((z - 0.02) * 100) / 100; bd.style.zoom = z; }
+  while (z > 0.2 && over()) { z = Math.round((z - 0.02) * 100) / 100; bd.style.zoom = z; }
   return z;
 }
 const paginateSchedPortrait = (sheet) => paginatePreview(sheet, { page: ".rp-page", body: ".tp-bd", items: ":scope > .tp-day", cont: "tp-page tp-cont" });
@@ -3195,8 +3228,7 @@ function renderRecsTab(s) {
   $("#rec-manual").onclick = () => manualRecForm(s);
   const doPrint = () => {
     $("#plan-print-area").innerHTML = planPrintHtml(s, recs);
-    document.body.classList.add("print-plan"); // 학생 머리글·메모는 인쇄에서 제외
-    try { window.print(); } finally { document.body.classList.remove("print-plan"); }
+    runPrint("print-plan"); // 학생 머리글·메모는 인쇄에서 제외
   };
   $("#rf-print").onclick = () => openEvalPreview(planPrintHtml(s, recs), doPrint, $("#rf-print"), "수업 안내 미리보기", { onRender: paginatePlanPreview });
 
@@ -3236,8 +3268,7 @@ const printRc = (html) => {
   let area = $("#rc-print-area");
   if (!area) { area = document.createElement("div"); area.id = "rc-print-area"; area.className = "eval-print"; $("#main").appendChild(area); }
   area.innerHTML = html;
-  document.body.classList.add("print-rc");
-  try { window.print(); } finally { document.body.classList.remove("print-rc"); }
+  runPrint("print-rc");
 };
 // 수업 추천 화면에서 지금 보고 있는 주 (◀ ▶ 로 고른 주)
 function rcSelWeek() {
@@ -5311,8 +5342,7 @@ function renderWritingDetail(s, w) {
   $("#wr-back").onclick = () => { state.wr.openId = null; renderWritingTab(s); };
   const doPrint = () => {
     $("#wr-print-area").innerHTML = wrPrintHtml(s, w);
-    document.body.classList.add("print-wr");
-    try { window.print(); } finally { document.body.classList.remove("print-wr"); }
+    runPrint("print-wr");
   };
   $("#wr-print").onclick = () => openEvalPreview(wrPrintHtml(s, w), doPrint, $("#wr-print"), "첨삭 미리보기", {
     onRender: paginateEvalPreview,
