@@ -1134,8 +1134,14 @@ function openSchedPreview(returnTo, orient = schedOrient(), sid = null) {
   let fitZ = 1;   // 미리보기에서 구한 축소 비율(한 장에 맞춤) — 인쇄에도 그대로 적용
   openEvalPreview(schedulePrintHtml(orient, 1, sid), () => {
     const area = $("#sched-print-area");
-    area.innerHTML = schedulePrintHtml(orient, fitZ, sid);
+    area.innerHTML = schedulePrintHtml(orient, 1, sid);
     area.classList.toggle("land", orient === "l");
+    // 인쇄용 화면을 실제 크기로 한 번 배치해 보고(화면 밖), 그 결과로 다시 한 장에 맞춥니다.
+    Object.assign(area.style, { display: "block", position: "absolute", left: "-99999px", top: "0", visibility: "hidden" });
+    try {
+      const z = Math.min(fitZ, fitSchedOnePage(area, orient === "l", 1));
+      if (z < 1) area.querySelector(".tp-bd, .tl-bd").style.zoom = z;
+    } finally { ["display", "position", "left", "top", "visibility"].forEach(k => area.style.removeProperty(k)); }
     document.body.classList.add("print-sched");
     try { window.print(); } finally { document.body.classList.remove("print-sched"); area.classList.remove("land"); }
   }, returnTo, "시간표 미리보기", {
@@ -2896,7 +2902,7 @@ function paginatePreview(sheet, cfg) {
 }
 const paginatePlanPreview = (sheet) => paginatePreview(sheet, { page: ".pl-page", body: ".pl-bd", items: ":scope > .pl-card, :scope > .pl-memo", cont: "pl-page pl-cont" });
 // 시간표는 항상 A4 한 장: 내용이 넘치면 본문을 조금씩 줄여서 한 장에 맞춥니다.
-function fitSchedOnePage(sheet, land) {
+function fitSchedOnePage(sheet, land, pad = 1) {
   const page = sheet.querySelector(".rp-page");
   const bd = page && page.querySelector(".tp-bd, .tl-bd");
   if (!bd) return 1;
@@ -2906,7 +2912,7 @@ function fitSchedOnePage(sheet, land) {
   // 쪽이 늘어났거나(세로), 마지막 줄이 푸터를 침범하면(가로) 넘친 것
   const over = () => {
     const last = rows().pop();
-    return page.offsetHeight > pageH + 1 || (last && foot && last.getBoundingClientRect().bottom + 6 > foot.getBoundingClientRect().top);
+    return page.offsetHeight > pageH + 1 || (last && foot && last.getBoundingClientRect().bottom + pad > foot.getBoundingClientRect().top);
   };
   let z = 1;
   while (z > 0.25 && over()) { z = Math.round((z - 0.02) * 100) / 100; bd.style.zoom = z; }
